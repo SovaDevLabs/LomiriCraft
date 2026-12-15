@@ -17,7 +17,11 @@ enum Action {
     ScrollUp = -9,
     ScrollDown = -10,
     Hide = -11,
-    Slot = -12,
+    Pad = -12,
+    PointerMode = -15,
+    Quick = -16,
+    QuickTap = -17,
+    Transfer = -18,
     Text = -13,
     More = -14
 };
@@ -29,11 +33,28 @@ struct Button {
 struct Finger {
     int code;
     QPointF last;
+    double travel = 0;
 };
 QHash<int, Finger> fingers;
 QVector<Button> layout;
 bool keyboard, russian, shifted, hidden, more;
 int direction;
+bool pad = qEnvironmentVariableIntValue("LC_PAD") != 0, quick;
+int mods();
+void shiftClick() {
+    bool held = mods() & GLFW_MOD_SHIFT;
+    if (!held)
+        keyEvent(GLFW_KEY_LEFT_SHIFT, 1, GLFW_MOD_SHIFT);
+    mouseEvent(0, 1, mods());
+    mouseEvent(0, 0, mods());
+    if (!held)
+        keyEvent(GLFW_KEY_LEFT_SHIFT, 0);
+}
+void point(double x, double y) {
+    // Minecraft uses the first cursor callback after a grab to rebase its deltas.
+    moveEvent(qBound(0., x, rw - 1.), qBound(0., y, rh - 1.));
+}
+
 double width() {
     return rw * 540. / rh;
 }
@@ -77,6 +98,18 @@ void press(const Button &b) {
     if (code >= 0)
         keyEvent(code, 1, mods());
     switch (code) {
+    case PointerMode:
+        pad = !pad;
+        quick = false;
+        if (pad)
+            point(rw * .5, rh * .5);
+        break;
+    case Transfer:
+        shiftClick();
+        break;
+    case Quick:
+        quick = !quick;
+        break;
     case Left:
     case Right:
         mouseEvent(code == Right, 1, mods());
@@ -141,8 +174,19 @@ void arrange() {
         add(center().x(), center().y(), 203 * s, 203 * s, Stick, "");
     } else {
         add(149, 36, 82, 43, Keyboard, keyboard ? "×" : "ABC");
-        add(w - 126, 36, 75, 43, Right, "ПКМ");
-        add(w - 217, 36, 87, 43, GLFW_KEY_LEFT_SHIFT, "Shift");
+        add(263, 36, 128, 43, PointerMode, pad ? "Мышь  ✓" : "Мышь");
+        add(w - 131, 36, 91, 43, Right, "ПКМ");
+        add(w - 229, 36, 88, 43, Left, "ЛКМ");
+        if (!keyboard) {
+            if (pad) {
+                add(76, 410, 106, 65, Left, "ЛКМ");
+                add(76, 486, 106, 65, Right, "ПКМ");
+                add(w - 99, 463, 152, 69, Transfer, "Забрать");
+            } else {
+                add(107, 99, 170, 54, Quick, quick ? "Перенос  ✓" : "Перенос");
+            }
+        }
+        add(w - 327, 36, 87, 43, GLFW_KEY_LEFT_SHIFT, "Shift");
         add(w - 49, 225, 53, 56, ScrollUp, "↑");
         add(w - 49, 294, 53, 56, ScrollDown, "↓");
     }
@@ -171,6 +215,11 @@ void touch(int id, QPointF p, Qt::TouchPointState state) {
         if (!fingers.contains(id))
             return;
         auto f = fingers.take(id);
+        if (f.code == Pad && f.travel < 7 && !glfwGetMouseButton(nullptr, 0) &&
+            !glfwGetMouseButton(nullptr, 1)) {
+            mouseEvent(0, 1, mods());
+            mouseEvent(0, 0, mods());
+        }
         release(f.code);
         if (f.code != Camera && f.code != Tap)
             hudDirty = true;
@@ -188,8 +237,10 @@ void touch(int id, QPointF p, Qt::TouchPointState state) {
                     press(b);
                 return;
             }
-        if (captured && p.y() > 490 && std::abs(p.x() - width() / 2) < 182 * 540. / rh) {
-            int digit = qBound(0, int(((p.x() - width() / 2) * rh / 540. + 180) / 40), 8);
+        int slot = (rh >= 480 ? 40 : 20);
+        if (captured && p.y() > 540 - 1.1 * slot * 540 / rh &&
+            std::abs(p.x() - width() / 2) < 4.5 * slot * 540. / rh) {
+            int digit = qBound(0, int(((p.x() - width() / 2) * rh / 540. + 4.5 * slot) / slot), 8);
             int k = GLFW_KEY_1 + digit;
             fingers.insert(id, {k, p});
             keyEvent(k, 1);
@@ -199,8 +250,17 @@ void touch(int id, QPointF p, Qt::TouchPointState state) {
             fingers.insert(id, {Camera, p});
             return;
         }
+        if (pad && !hidden) {
+            fingers.insert(id, {Pad, p});
+            return;
+        }
+        point(p.x() * rh / 540, p.y() * rh / 540);
+        if (quick && !hidden) {
+            fingers.insert(id, {QuickTap, p});
+            shiftClick();
+            return;
+        }
         fingers.insert(id, {Tap, p});
-        moveEvent(p.x() * rh / 540, p.y() * rh / 540);
         mouseEvent(0, 1, mods());
         return;
     }
@@ -208,6 +268,14 @@ void touch(int id, QPointF p, Qt::TouchPointState state) {
         return;
     auto f = fingers.value(id);
     fingers[id].last = p;
+    if (f.code == Pad) {
+        double x, y;
+        glfwGetCursorPos(nullptr, &x, &y);
+        auto delta = p - f.last;
+        fingers[id].travel += delta.manhattanLength();
+        const double gain = delta.manhattanLength() < 5 ? .65 : 1.24;
+        point(x + delta.x() * gain * rh / 540., y + delta.y() * gain * rh / 540.);
+    }
     if (f.code == Stick)
         stick(p);
     if (f.code == Tap)
@@ -265,6 +333,7 @@ void releaseInput() {
         release(f.code);
     movement(0);
     keyboard = false;
+    quick = false;
     hudDirty = true;
 }
 bool handleInput(QEvent *e) {
@@ -333,7 +402,7 @@ QImage hud() {
     QFont font("Ubuntu");
     font.setBold(true);
     for (const auto &b : layout) {
-        bool active = false;
+        bool active = (b.code == PointerMode && pad) || (b.code == Quick && quick);
         for (auto f : fingers)
             if (b.code == f.code && b.code != Text)
                 active = true;
@@ -367,4 +436,8 @@ QImage hud() {
         p.drawText(box, Qt::AlignCenter, QString("%1 FPS").arg(frameRate));
     }
     return img;
+}
+
+bool cursorVisible() {
+    return !captured && !hidden && !keyboard;
 }

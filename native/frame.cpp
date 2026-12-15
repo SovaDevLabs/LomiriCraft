@@ -3,6 +3,7 @@
 
 GLuint surface;
 int frameRate;
+static GLint pointerLocation;
 static GLuint composer, scene, overlay;
 
 static void attach(GLenum type, const char *src) {
@@ -50,11 +51,18 @@ void initFrame() {
     attach(GL_FRAGMENT_SHADER, R"(#version 300 es
     precision highp float;
     uniform sampler2D game, controls;
+    uniform vec4 pointer;
     in vec2 uv;
     out vec4 pixel;
     void main(){
         vec4 top=texture(controls,vec2(uv.x,1.-uv.y));
         pixel=vec4(top.rgb+texture(game,uv).rgb*(1.-top.a),1.);
+        if(pointer.w>0.){
+            vec2 p=(vec2(uv.x,1.-uv.y)-pointer.xy)*pointer.zw;
+            // Small, high-contrast arrow with a one-pixel border at the hotspot.
+            float edge=min(min(p.x,p.y-.96*p.x),min(24.-p.y-.65*p.x,16.-p.x));
+            if(edge>=-1.2)pixel=vec4(vec3(smoothstep(-.4,.85,edge)),1.);
+        }
     })");
     glLinkProgram(composer);
     GLint ok;
@@ -62,6 +70,7 @@ void initFrame() {
     if (!ok)
         qFatal("Could not link the Mir compositor shader");
     glUseProgram(composer);
+    pointerLocation = glGetUniformLocation(composer, "pointer");
     glUniform1i(glGetUniformLocation(composer, "game"), 0);
     glUniform1i(glGetUniformLocation(composer, "controls"), 1);
     glUseProgram(0);
@@ -131,6 +140,12 @@ void present() {
         glBindBuffer(GL_PIXEL_UNPACK_BUFFER, unpack);
         hudDirty = false;
     }
+    if (cursorVisible()) {
+        double x, y;
+        glfwGetCursorPos(nullptr, &x, &y);
+        glUniform4f(pointerLocation, x / rw, y / rh, rw * 540.f / rh, 540.f);
+    } else
+        glUniform4f(pointerLocation, 0, 0, 0, 0);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     for (int i = 0; i < 2; i++) {
         glActiveTexture(GL_TEXTURE0 + i);

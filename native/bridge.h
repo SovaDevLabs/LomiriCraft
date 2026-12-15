@@ -25,3 +25,4 @@ QImage hud();
 extern bool hudDirty;
 void charEvent(uint code, int mods);
 extern int frameRate;
+bool cursorVisible();
