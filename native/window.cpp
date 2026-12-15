@@ -220,6 +220,16 @@ void glfwTerminate() {
         glfwDestroyWindow(gameHandle);
 }
 void glfwPollEvents() {
+    // The launcher requests a portable startup size. Actual Mir geometry
+    // determines both coordinates and the framebuffer, including on rotation.
+    static GLFWwindowsizefun notified;
+    if (gameHandle && onWindowSize && notified != onWindowSize) {
+        notified = onWindowSize;
+        onWindowSize(gameHandle, rw, rh);
+        if (onFramebufferSize)
+            onFramebufferSize(gameHandle, rw, rh);
+        moveEvent(rw * .5, rh * .5);
+    }
     app->processEvents();
 }
 void glfwWaitEvents() {
@@ -450,7 +460,7 @@ int glfwGetKeyScancode(int k) {
 }
 const char *glfwGetKeyName(int k, int) {
     static char n[2] = {};
-    if (k < 32 || k > 126)
+    if (k <= 32 || k > 126)
         return nullptr;
     n[0] = k;
     return n;
