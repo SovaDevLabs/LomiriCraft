@@ -4,13 +4,21 @@ import json
 import re
 import shutil
 import zipfile
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
+
 from install import VERSIONS, maven_job
-from storage import ROOT, api, batch, read, save, check, digest
+from storage import ROOT, api, batch, check, digest, read, save
 
 MODRINTH = "https://api.modrinth.com/v2/"
 FABRIC = "https://meta.fabricmc.net/v2/versions/loader/"
 LOADER = "0.20.1"
+# Keep the hardware-tested versions together, even when a project ships a
+# newer release for the same Minecraft branch. JARs come from Modrinth.
+BOOST = {
+    "AANobbMI": ("Sodium", "OihdIimA"),
+    "gvQqBUqZ": ("Lithium", "iEcXOkz4"),
+    "uXXizFIs": ("FerriteCore", "unerR5MN"),
+}
 
 
 def instance(version, loader="fabric"):
@@ -73,7 +81,16 @@ def identifier(s):
     return s
 
 
-def resolve(version, project):
+def title(record):
+    label = record["title"]
+    if record["id"] in BOOST:
+        name = BOOST[record["id"]][0]
+        if name.lower() not in label.lower():
+            return f"{name} {label}"
+    return label
+
+
+def resolve(version, project=None):
     instance(version)
     result = {}
 
@@ -98,6 +115,7 @@ def resolve(version, project):
         actual = identifier(item["project_id"])
         if (
             (pid and pid != actual)
+            or (vid and item["id"] != vid)
             or "fabric" not in item["loaders"]
             or version not in item["game_versions"]
         ):
@@ -110,14 +128,14 @@ def resolve(version, project):
             ),
             None,
         )
-        if not file or urlsplit(file["url"]).hostname != "cdn.modrinth.com":
+        if not file or not file["url"].startswith("https://cdn.modrinth.com/"):
             raise ValueError("Не найден основной JAR Modrinth")
         sha = file["hashes"]["sha512"]
         if (
             not re.fullmatch(r"[0-9a-f]{128}", sha)
             or not 0 < file["size"] <= 256 * 1024**2
         ):
-            raise ValueError("Проверьте размер и подпись файла")
+            raise ValueError("Проверьте размер и контрольную сумму файла")
         record = {
             "id": actual,
             "title": item["name"],
@@ -142,7 +160,14 @@ def resolve(version, project):
             if dep["dependency_type"] == "incompatible" and dep.get("project_id"):
                 record["conflicts"].append(dep["project_id"])
 
-    add(project)
+    if project is None:
+        if version != "1.20.1":
+            raise ValueError("Набор проверен только на 1.20.1")
+        for pid, (_, vid) in BOOST.items():
+            add(pid, vid)
+    else:
+        add(identifier(project))
+    validate(result)
     return result
 
 
