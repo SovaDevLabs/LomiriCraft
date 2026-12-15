@@ -50,6 +50,8 @@ void source(GLuint shader, GLsizei count, const char *const *parts, const GLint 
     s.remove(QRegularExpression(R"(#\s*version\s+\d+([ \t]+(core|compatibility|es))?)"));
     s.replace(QRegularExpression(R"(\btexture2D\s*\()"), "texture(");
     s.replace(QRegularExpression(R"(\btextureProj2D\s*\()"), "textureProj(");
+    // Mali tokenizes quoted #error strings even inside inactive blocks.
+    s.replace(QRegularExpression(R"lc((#\s*error\s+)"([^"\n]*)")lc"), "\\1\\2");
     // Desktop GLSL allows a sampler uniform called texture to shadow the builtin.
     s.replace(QRegularExpression(R"(\btexture\b(?!\s*\())"), "_lcTexture");
     s.replace(QRegularExpression(R"(\bsample\b)"), "_lcSample");
@@ -62,6 +64,10 @@ void source(GLuint shader, GLsizei count, const char *const *parts, const GLint 
         s.replace(QRegularExpression(pattern), "vec" + m.captured(1) + "(" + m.captured(2) + ")");
     }
     s.replace(QRegularExpression(R"((\btexCoord\d+\s*=\s*)(UV\d+)\s*;)"), "\\1vec2(\\2);");
+    // ESSL requires explicit conversion of packed integer chunk coordinates.
+    s.replace(QRegularExpression(
+                  R"((\b(?:_deinterleave_u20x3|_get_relative_chunk_coord)\s*\([^()]*\))(?=\s*\*))"),
+              "vec3(\\1)");
     s.prepend("#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp "
               "sampler2D;\nprecision highp sampler2DShadow;\nprecision highp sampler2DArray;\n");
     src = s.toUtf8();
@@ -150,6 +156,19 @@ void disable(GLenum c) {
     if (c != 0x809D && c != 0x0B20 && c != 0x8642 && c != 0x8DB9)
         glDisable(c);
 }
+void multiDraw(GLenum mode, const GLsizei *counts, GLenum type, const void *const *indices,
+               GLsizei count, const GLint *bases) {
+    // LWJGL batches one draw per visible region. Keep the loop on the native side.
+    for (GLsizei i = 0; i < count; ++i) {
+        if (counts[i])
+            glDrawElementsBaseVertex(mode, counts[i], type, indices[i], bases[i]);
+    }
+}
+void fragmentOutput(GLuint, GLuint index, const GLchar *) {
+    // A single fragment output is assigned to location zero by GLES.
+    if (index)
+        fprintf(stderr, "LomiriCraft: multiple named fragment outputs unsupported\n");
+}
 void polygon(GLenum, GLenum mode) {
     // Fill is GLES's only rasterization mode.
     if (mode != 0x1B02)
@@ -160,6 +179,8 @@ extern "C" GLFWglproc glXGetProcAddress(const char *p) {
 #define ROUTE(name, fn)                                                                            \
     if (!strcmp(p, "gl" #name))                                                                    \
         return reinterpret_cast<GLFWglproc>(fn);
+    ROUTE(MultiDrawElementsBaseVertex, multiDraw)
+    ROUTE(BindFragDataLocation, fragmentOutput)
     ROUTE(GetString, info)
     ROUTE(GetIntegerv, integer)
     ROUTE(BindFramebuffer, bind)
