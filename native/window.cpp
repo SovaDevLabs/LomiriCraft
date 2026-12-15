@@ -39,6 +39,8 @@ static GLFWmonitor *monitor = reinterpret_cast<GLFWmonitor *>(&video);
 static void *winUser, *monUser;
 static int cursor = GLFW_CURSOR_NORMAL;
 static bool closing, fullscreen;
+static GLFWwindowsizefun notifiedSize;
+static GLFWframebuffersizefun notifiedFrame;
 static double cx, cy;
 static int keys[GLFW_KEY_LAST + 1], buttons[8];
 static QElapsedTimer clockBase;
@@ -184,6 +186,9 @@ GLFWwindow *glfwCreateWindow(int, int, const char *title, GLFWmonitor *m, GLFWwi
     window->setTitle(QString::fromUtf8(title));
     window->setCursor(Qt::BlankCursor);
     fullscreen = bool(m);
+    closing = false;
+    notifiedSize = nullptr;
+    notifiedFrame = nullptr;
     window->showFullScreen();
     context = new QOpenGLContext;
     context->setFormat(f);
@@ -193,13 +198,13 @@ GLFWwindow *glfwCreateWindow(int, int, const char *title, GLFWmonitor *m, GLFWwi
         return nullptr;
     }
     app->processEvents();
-    fprintf(stderr, "LomiriCraft: %s | %s | Mir %dx%d | render %dx%d\n", glGetString(GL_RENDERER),
-            glGetString(GL_VERSION), window->width(), window->height(), rw, rh);
     if (window->width() > window->height()) {
         rw = (int(rh * double(window->width()) / window->height()) + 1) & ~1;
         video.width = rw;
         cx = rw / 2;
     }
+    fprintf(stderr, "LomiriCraft: %s | %s | Mir %dx%d | render %dx%d\n", glGetString(GL_RENDERER),
+            glGetString(GL_VERSION), window->width(), window->height(), rw, rh);
     inhibit(true);
     initFrame();
     gameHandle = reinterpret_cast<GLFWwindow *>(window);
@@ -222,13 +227,15 @@ void glfwTerminate() {
 void glfwPollEvents() {
     // The launcher requests a portable startup size. Actual Mir geometry
     // determines both coordinates and the framebuffer, including on rotation.
-    static GLFWwindowsizefun notified;
-    if (gameHandle && onWindowSize && notified != onWindowSize) {
-        notified = onWindowSize;
-        onWindowSize(gameHandle, rw, rh);
-        if (onFramebufferSize)
-            onFramebufferSize(gameHandle, rw, rh);
-        moveEvent(rw * .5, rh * .5);
+    if (gameHandle && (notifiedSize != onWindowSize || notifiedFrame != onFramebufferSize)) {
+        notifiedSize = onWindowSize;
+        notifiedFrame = onFramebufferSize;
+        if (notifiedSize)
+            notifiedSize(gameHandle, rw, rh);
+        if (notifiedFrame)
+            notifiedFrame(gameHandle, rw, rh);
+        if (!captured)
+            moveEvent(cx, cy);
     }
     app->processEvents();
 }

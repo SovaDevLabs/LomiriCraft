@@ -108,8 +108,9 @@ void present() {
     }
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     glColorMask(1, 1, 1, 1);
-    glViewport(0, 0, qRound(window->width() * window->devicePixelRatio()),
-               qRound(window->height() * window->devicePixelRatio()));
+    const int displayWidth = qMax(1, qRound(window->width() * window->devicePixelRatio()));
+    const int displayHeight = qMax(1, qRound(window->height() * window->devicePixelRatio()));
+    glViewport(0, 0, displayWidth, displayHeight);
     glUseProgram(composer);
     for (int i = 0; i < 2; i++) {
         glActiveTexture(GL_TEXTURE0 + i);
@@ -143,7 +144,10 @@ void present() {
     if (cursorVisible()) {
         double x, y;
         glfwGetCursorPos(nullptr, &x, &y);
-        glUniform4f(pointerLocation, x / rw, y / rh, rw * 540.f / rh, 540.f);
+        // The hotspot belongs to the game. Size the arrow in display pixels:
+        // Mir can change aspect ratio after rotation or hiding the shell panel.
+        const float unit = 540.f / qMin(displayWidth, displayHeight);
+        glUniform4f(pointerLocation, x / rw, y / rh, displayWidth * unit, displayHeight * unit);
     } else
         glUniform4f(pointerLocation, 0, 0, 0, 0);
     glDrawArrays(GL_TRIANGLES, 0, 3);
