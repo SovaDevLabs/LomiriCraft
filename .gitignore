@@ -1,0 +1,10 @@
+__pycache__/
+*.pyc
+build/
+*.click
+*.so
+*.class
+*.jar
+*.log
+.env
+*.tar.gz
