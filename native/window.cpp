@@ -1,5 +1,23 @@
 // LWJGL's single-window GLFW ABI, backed by an actual Qt/Mir surface.
 #include "bridge.h"
+#include <QDBusInterface>
+#include <QDBusReply>
+static void inhibit(bool on) {
+    static int cookie = -1;
+    if (on == (cookie >= 0))
+        return;
+    QDBusInterface screen("com.canonical.Unity.Screen", "/com/canonical/Unity/Screen",
+                          "com.canonical.Unity.Screen", QDBusConnection::systemBus());
+    screen.setTimeout(800);
+    if (on) {
+        QDBusReply<int> reply = screen.call("keepDisplayOn");
+        if (reply.isValid())
+            cookie = reply.value();
+    } else {
+        screen.call(QDBus::NoBlock, "removeDisplayOnRequest", cookie);
+        cookie = -1;
+    }
+}
 #include <EGL/egl.h>
 #include <QAbstractEventDispatcher>
 #include <QClipboard>
@@ -96,6 +114,7 @@ class GameWindow final : public QWindow {
                 e->ignore();
                 return true;
             case QEvent::FocusOut:
+                inhibit(false);
                 releaseInput();
                 for (int i = 0; i <= GLFW_KEY_LAST; ++i)
                     if (keys[i])
@@ -107,6 +126,7 @@ class GameWindow final : public QWindow {
                     onWindowFocus(gameHandle, 0);
                 break;
             case QEvent::FocusIn:
+                inhibit(true);
                 if (onWindowFocus)
                     onWindowFocus(gameHandle, 1);
                 break;
@@ -175,11 +195,18 @@ GLFWwindow *glfwCreateWindow(int, int, const char *title, GLFWmonitor *m, GLFWwi
     app->processEvents();
     fprintf(stderr, "LomiriCraft: %s | %s | Mir %dx%d | render %dx%d\n", glGetString(GL_RENDERER),
             glGetString(GL_VERSION), window->width(), window->height(), rw, rh);
+    if (window->width() > window->height()) {
+        rw = (int(rh * double(window->width()) / window->height()) + 1) & ~1;
+        video.width = rw;
+        cx = rw / 2;
+    }
+    inhibit(true);
     initFrame();
     gameHandle = reinterpret_cast<GLFWwindow *>(window);
     return gameHandle;
 }
 void glfwDestroyWindow(GLFWwindow *) {
+    inhibit(false);
     gameHandle = nullptr;
     if (context)
         context->doneCurrent();
