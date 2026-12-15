@@ -81,12 +81,24 @@ def maven_job(rel, base=MAVEN, sha=None):
 
 
 def libraries(meta):
+    seen = set()
     for lib in meta["libraries"]:
         name = lib["name"]
         if not allowed(lib.get("rules")) or ":natives-" in name or "linux-x86" in name:
             continue
         d = lib["downloads"].get("artifact")
         if not d:
+            continue
+        if name in seen:
+            continue
+        seen.add(name)
+        if name.startswith("org.lwjgl:") and name.endswith(":3.2.2"):
+            # Some 3.2.2 modules have no linux-arm64 native jar. Upgrade the
+            # whole LWJGL family together (the host and native ABIs must match).
+            rel = d["path"].replace("3.2.2","3.3.1")
+            yield maven_job(rel)
+            if not name.startswith("org.lwjgl:lwjgl-glfw:"):
+                yield maven_job(rel.replace(".jar","-natives-linux-arm64.jar"))
             continue
         yield mojang(ROOT/"libraries"/d["path"], d)
         if name.startswith("org.lwjgl:") and not name.startswith("org.lwjgl:lwjgl-glfw:"):
